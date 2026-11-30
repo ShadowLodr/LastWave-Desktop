@@ -27,6 +27,7 @@ import '../components/desktop_table.dart';
 import '../components/states.dart';
 import '../podcasts/podcasts_page.dart';
 import '../navigation/wave_nav.dart';
+import '../now_playing/music_video_dialog.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
 
@@ -45,6 +46,11 @@ final waveSearchSongsProvider = FutureProvider.autoDispose.family<
 // keystroke prefix otherwise lives in the container forever with its
 // results (songs already was; albums/artists/playlists/suggestions
 // were not — unbounded retention per search session).
+final waveSearchVideosProvider = FutureProvider.autoDispose.family<
+    List<SearchResultItem>, String>((ref, q) {
+  if (q.trim().isEmpty) return Future.value(const <SearchResultItem>[]);
+  return ref.watch(searchRepositoryProvider).search(SearchTab.videos, q);
+});
 final waveSearchAlbumsProvider = FutureProvider.autoDispose.family<
     List<SearchResultItem>, String>((ref, q) {
   if (q.trim().isEmpty) return Future.value(const <SearchResultItem>[]);
@@ -525,6 +531,8 @@ class _RecentSearchCardState extends ConsumerState<_RecentSearchCard> {
         return 'Artist';
       case SearchTab.tracks:
         return hit.artist.isEmpty ? 'Song' : 'Song · ${hit.artist}';
+      case SearchTab.videos:
+        return hit.artist.isEmpty ? 'Music video' : 'Music video · ${hit.artist}';
       case SearchTab.albums:
         return hit.artist.isEmpty ? 'Album' : 'Album · ${hit.artist}';
       case SearchTab.playlists:
@@ -834,6 +842,7 @@ class _ResultFilters extends StatelessWidget {
     const items = <(SearchTab?, String)>[
       (null, 'All'),
       (SearchTab.tracks, 'Songs'),
+      (SearchTab.videos, 'Videos'),
       (SearchTab.albums, 'Albums'),
       (SearchTab.artists, 'Artists'),
       (SearchTab.playlists, 'Playlists'),
@@ -866,6 +875,7 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
   // Previous lists stay on screen while a new query loads — the page is
   // never blanked. Assigned during build when fresh data arrives.
   List<SearchResultItem> _songs = const [];
+  List<SearchResultItem> _videos = const [];
   List<SearchResultItem> _albums = const [];
   List<SearchResultItem> _artists = const [];
   List<SearchResultItem> _playlists = const [];
@@ -905,6 +915,22 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
         sourceLabel: 'Top result');
   }
 
+  Future<void> _playVideo(SearchResultItem result) async {
+    final track = playableFromSearch(result);
+    // Keep the existing resolver (including lossless addons) as audio master.
+    // Play the selected video ID, then open its silent video renderer.
+    await ref.read(playbackServiceProvider.notifier).playQueue(
+      [track],
+      0,
+      sourceLabel: 'Music videos',
+      endlessRadio: ref.read(prefsProvider).autoplaySimilar,
+    );
+    if (!mounted || !context.mounted) return;
+    final current = ref.read(playbackServiceProvider).current;
+    if (current == null || current.videoId != result.videoId) return;
+    await showMusicVideoDialog(context, current);
+  }
+
   /// Primary action keeps hierarchy: artist → artist page, album →
   /// album page, song → play. (Previous build re-searched on artist tap
   /// and dwarfed the hero at 92px.)
@@ -929,6 +955,8 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
         _openPlaylist(hero);
       case SearchTab.tracks:
         if (hero.videoId.isNotEmpty) _playSingle(ref, context, hero);
+      case SearchTab.videos:
+        if (hero.videoId.isNotEmpty) unawaited(_playVideo(hero));
     }
   }
 
@@ -955,6 +983,11 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
         ref.watch(waveSearchArtistsProvider(widget.query));
     final playlistsAsync =
         ref.watch(waveSearchPlaylistsProvider(widget.query));
+    final showVideos = _show(SearchTab.videos);
+    // No extra video request when a non-video filter is selected.
+    final videosAsync = showVideos
+        ? ref.watch(waveSearchVideosProvider(widget.query))
+        : const AsyncData<List<SearchResultItem>>([]);
     final showSongs = _show(SearchTab.tracks);
     final showAlbums = _show(SearchTab.albums);
     final showArtists = _show(SearchTab.artists);
@@ -970,6 +1003,11 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
     if (songsAsync.hasValue) {
       _songs = songsAsync.value ?? _songs;
     }
+    if (showVideos && videosAsync.hasValue) {
+      _videos = videosAsync.value ?? const [];
+    } else if (showVideos && videosAsync.hasError) {
+      _videos = const [];
+    }
     if (albumsAsync.hasValue) {
       _albums = albumsAsync.value ?? _albums;
     }
@@ -980,19 +1018,22 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
       _playlists = playlistsAsync.value ?? _playlists;
     }
 
-    final anyLoading = (showSongs && songsAsync.isLoading) ||
+    final anyLoading = (showVideos && videosAsync.isLoading) ||
+        (showSongs && songsAsync.isLoading) ||
         (showAlbums && albumsAsync.isLoading) ||
         (showArtists && artistsAsync.isLoading) ||
         (showPlaylists && playlistsAsync.isLoading) ||
         (podcastsOn && podcastAsync.isLoading);
-    final allEmpty = (!showSongs || _songs.isEmpty) &&
+    final allEmpty = (!showVideos || _videos.isEmpty) &&
+        (!showSongs || _songs.isEmpty) &&
         (!showAlbums || _albums.isEmpty) &&
         (!showArtists || _artists.isEmpty) &&
         (!showPlaylists || _playlists.isEmpty) &&
         episodes.isEmpty;
 
     if (allEmpty && !anyLoading) {
-      final anyError = (showSongs && songsAsync.hasError) ||
+      final anyError = (showVideos && videosAsync.hasError) ||
+          (showSongs && songsAsync.hasError) ||
           (showAlbums && albumsAsync.hasError) ||
           (showArtists && artistsAsync.hasError) ||
           (showPlaylists && playlistsAsync.hasError);
@@ -1074,6 +1115,30 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
               // "All" shows the best five; picking Songs shows everything.
               limit: widget.filter == null ? 5 : null,
               onPlay: (i) => _playSongs(ref, context, i),
+            ),
+          const SizedBox(height: 24),
+        ],
+        if (showVideos && (_videos.isNotEmpty || videosAsync.isLoading)) ...[
+          WaveEntrance(
+            index: slot(),
+            rise: 8,
+            child: _SectionHead(
+              label: 'Music videos',
+              loading: videosAsync.isLoading,
+            ),
+          ),
+          const SizedBox(height: 4),
+          if (_videos.isEmpty)
+            const _SkeletonRows(count: 5)
+          else
+            _SongsTable(
+              songs: _videos,
+              limit: widget.filter == null ? 5 : null,
+              onPlay: (i) {
+                if (i >= 0 && i < _videos.length) {
+                  unawaited(_playVideo(_videos[i]));
+                }
+              },
             ),
           const SizedBox(height: 24),
         ],
@@ -1531,8 +1596,10 @@ class _SongsTable extends ConsumerWidget {
       items: shown,
       keyOf: keyOf,
       titleOf: (e) => e.name,
-      subtitleOf: (e) => e.artist,
-      albumOf: (e) => e.subtitle,
+      subtitleOf: (e) => e.tab == SearchTab.videos
+          ? [e.artist, 'Music video'].where((s) => s.isNotEmpty).join(' · ')
+          : e.artist,
+      albumOf: (e) => e.tab == SearchTab.videos ? '' : e.subtitle,
       artworkOf: (e) => e.artworkUrl,
       playableOf: (e) => playableFromSearch(e),
       durationOf: (e) => e.durationSeconds > 0

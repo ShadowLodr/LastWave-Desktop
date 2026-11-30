@@ -19,6 +19,7 @@ import '../lyrics/lyrics_panel.dart'
 import '../theme/tokens.dart';
 import '../theme/wave_icons.dart';
 import 'immersive.dart';
+import 'music_video_dialog.dart';
 import 'now_playing_style.dart';
 
 /// Unified top-right action bar shared across all Now Playing styles:
@@ -59,6 +60,18 @@ class NowPlayingTopActions extends ConsumerWidget {
             onTap: () {
               onInteraction?.call();
               ref.read(visualizerEnabledProvider.notifier).toggle();
+            },
+          ),
+          const SizedBox(width: 6),
+        ],
+        if (track.videoId.isNotEmpty && track.playbackUrl.isEmpty) ...[
+          _QuickActionButton(
+            icon: WaveIcons.canvas,
+            tooltip: 'Watch music video',
+            active: false,
+            onTap: () {
+              onInteraction?.call();
+              unawaited(showMusicVideoDialog(context, track));
             },
           ),
           const SizedBox(width: 6),
