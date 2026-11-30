@@ -355,11 +355,7 @@ class _MusicVideoDialogState extends ConsumerState<_MusicVideoDialog> {
           Button(
             onPressed: () async {
               final playback = ref.read(playbackServiceProvider.notifier);
-              if (audio) {
-                await playback.pause();
-              } else {
-                await playback.play();
-              }
+              await playback.toggle();
             },
             child: Text(audio ? 'Pause music' : 'Play music'),
           ),
