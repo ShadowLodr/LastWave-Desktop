@@ -6,7 +6,7 @@ import '../innertube/innertube_api.dart';
 import '../lastfm/auth_repository.dart';
 import 'shared_providers.dart';
 
-enum SearchTab { tracks, artists, albums, playlists }
+enum SearchTab { tracks, artists, albums, playlists, videos }
 
 class SearchResultItem {
   final String name;
@@ -212,6 +212,21 @@ class SearchRepository {
                   durationSeconds: t.durationSeconds,
                 ))
             .toList();
+      case SearchTab.videos:
+        final videos = await _tube.searchVideos(q, limit: 60);
+        return videos
+            .where((v) => v.videoId.isNotEmpty)
+            .map((v) => SearchResultItem(
+                  name: v.title,
+                  artist: v.artist,
+                  artworkUrl: v.artworkUrl,
+                  subtitle: 'Music video',
+                  videoId: v.videoId,
+                  entityId: v.videoId,
+                  tab: tab,
+                  durationSeconds: v.durationSeconds,
+                ))
+            .toList();
       case SearchTab.artists:
         final artists = await _tube.searchArtists(q);
         return artists
@@ -258,7 +273,8 @@ class SearchRepository {
   Future<List<YouTubeMusicTrack>> songsFor(
       SearchResultItem item) async {
     if (item.entityId.isEmpty) return const [];
-    if (item.tab == SearchTab.tracks && item.videoId.isNotEmpty) {
+    if ((item.tab == SearchTab.tracks || item.tab == SearchTab.videos) &&
+        item.videoId.isNotEmpty) {
       final details = await _tube.fetchSongDetails(item.videoId);
       return [?details];
     }

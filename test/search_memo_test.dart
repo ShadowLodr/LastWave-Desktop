@@ -6,6 +6,7 @@ import 'package:lastwave_desktop/features/search/search_repository.dart';
 
 class _FakeTube extends Fake implements InnerTubeMusicApi {
   int calls = 0;
+  int videoCalls = 0;
   bool fail = false;
   List<YouTubeMusicTrack> result = const [
     YouTubeMusicTrack(videoId: 'v', title: 'Song', artist: 'Artist'),
@@ -17,6 +18,16 @@ class _FakeTube extends Fake implements InnerTubeMusicApi {
     calls++;
     if (fail) throw Exception('offline');
     return result;
+  }
+
+  @override
+  Future<List<YouTubeMusicTrack>> searchVideos(String query,
+      {int limit = 30}) async {
+    videoCalls++;
+    return const [
+      YouTubeMusicTrack(videoId: 'mv', title: 'Video', artist: 'Artist'),
+      YouTubeMusicTrack(videoId: '', title: 'Invalid', artist: 'Artist'),
+    ];
   }
 }
 
@@ -47,6 +58,18 @@ void main() {
     await repo.search(SearchTab.tracks, 'a');
     await repo.search(SearchTab.tracks, 'b');
     expect(tube.calls, 2);
+  });
+
+  test('video results are labeled, playable and cached separately', () async {
+    final songs = await repo.search(SearchTab.tracks, 'same');
+    final videos = await repo.search(SearchTab.videos, 'same');
+    await repo.search(SearchTab.videos, ' SAME ');
+    expect(songs.single.videoId, 'v');
+    expect(videos.single.videoId, 'mv');
+    expect(videos.single.tab, SearchTab.videos);
+    expect(videos.single.subtitle, 'Music video');
+    expect(tube.calls, 1);
+    expect(tube.videoCalls, 1);
   });
 
   test('concurrent callers share one request', () async {
